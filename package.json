@@ -1,0 +1,45 @@
+{
+  "name": "codebase-onboarding-agent",
+  "version": "0.1.0",
+  "description": "Week 1 MVP backend scaffold for generating codebase onboarding guides from GitHub repositories.",
+  "main": "src/api/index.js",
+  "scripts": {
+    "start": "node src/api/index.js",
+    "worker": "node src/worker/index.js",
+    "dev": "nodemon src/api/index.js",
+    "client": "vite --host 0.0.0.0",
+    "dev:all": "concurrently \"npm run dev\" \"npm run worker\" \"npm run client\"",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "keywords": [
+    "codebase",
+    "onboarding",
+    "github",
+    "analysis"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@xyflow/react": "^12.11.2",
+    "bullmq": "^5.34.10",
+    "concurrently": "^10.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "ioredis": "^5.4.2",
+    "lucide-react": "^1.23.0",
+    "mongoose": "^8.9.5",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "ts-morph": "^28.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.0.3",
+    "autoprefixer": "^10.5.2",
+    "nodemon": "^3.1.9",
+    "postcss": "^8.5.16",
+    "tailwindcss": "^3.4.17",
+    "vite": "^8.1.3"
+  }
+}
