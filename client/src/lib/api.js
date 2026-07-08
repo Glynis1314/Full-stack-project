@@ -73,8 +73,9 @@ export function createAnalysis(data) {
   });
 }
 
-export function fetchAnalyses() {
-  return request("/analyses");
+export function fetchAnalyses(repoUrl) {
+  const url = repoUrl ? `/analyses?repoUrl=${encodeURIComponent(repoUrl)}` : "/analyses";
+  return request(url);
 }
 
 export function fetchAnalysis(id) {

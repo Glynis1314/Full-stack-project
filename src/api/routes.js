@@ -148,7 +148,11 @@ router.post("/analyze", requireAuth, async (req, res, next) => {
 
 router.get("/analyses", requireAuth, async (req, res, next) => {
   try {
-    const analyses = await Analysis.find({ userId: req.user._id })
+    const query = { userId: req.user._id };
+    if (req.query.repoUrl) {
+      query.repoUrl = req.query.repoUrl;
+    }
+    const analyses = await Analysis.find(query)
       .sort({
         createdAt: -1
       })

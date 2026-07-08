@@ -17,6 +17,19 @@ import {
   fetchAnalysis
 } from "../lib/api";
 
+function isValidGithubRepoUrl(url) {
+  try {
+    const cleanUrl = url.trim().replace(/\/$/, "");
+    const match = cleanUrl.match(/^(https?:\/\/)?(www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/);
+    if (!match) return false;
+    const owner = match[3];
+    const repo = match[4];
+    return !!(owner && repo);
+  } catch (e) {
+    return false;
+  }
+}
+
 export default function NewAnalysis({ apiStatus, onCreated }) {
   const navigate = useNavigate();
   const [repoUrl, setRepoUrl] = useState("https://github.com/expressjs/express");
@@ -29,6 +42,12 @@ export default function NewAnalysis({ apiStatus, onCreated }) {
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
+    
+    if (!isValidGithubRepoUrl(repoUrl)) {
+      setError("Please enter a valid public GitHub repository URL, e.g., https://github.com/owner/repo. Individual user/profile URLs are not supported.");
+      return;
+    }
+
     setIsSubmitting(true);
     setLogs([]);
     setAnalysis(null);
@@ -38,7 +57,7 @@ export default function NewAnalysis({ apiStatus, onCreated }) {
         throw new Error("API is offline. Start the API and worker, then try again.");
       }
       const geminiApiKey = localStorage.getItem("gemini_api_key") || "";
-      const res = await createAnalysis({ repoUrl, geminiApiKey });
+      const res = await createAnalysis({ repoUrl: repoUrl.trim(), geminiApiKey });
       setActiveId(res.analysisId);
       onCreated?.(res.analysisId);
     } catch (err) {

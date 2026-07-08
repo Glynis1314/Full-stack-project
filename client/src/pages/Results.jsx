@@ -27,7 +27,9 @@ import {
   Pause as PauseIcon,
   GitPullRequest,
   Check,
-  Pin
+  Pin,
+  Loader2,
+  Clock3
 } from "lucide-react";
 import { Background, Controls, MiniMap, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -49,6 +51,7 @@ import {
 
 import Metric from "../components/Metric";
 import EmptyBlock from "../components/EmptyBlock";
+import StatusBadge from "../components/StatusBadge";
 import {
   fetchResult,
   chatWithCodebase,
@@ -56,7 +59,10 @@ import {
   fetchFile,
   refactorFile,
   createPullRequest,
-  updateChecklist
+  updateChecklist,
+  fetchAnalysis,
+  fetchLogs,
+  createAnalysis
 } from "../lib/api";
 
 const CHART_COLORS = ["#38bdf8", "#34d399", "#fbbf24", "#c084fc", "#f87171", "#a1a1aa"];
@@ -68,17 +74,113 @@ export default function Results() {
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState("report");
 
+  // Loading/queued/failed progress state
+  const [status, setStatus] = useState(null);
+  const [repoUrl, setRepoUrl] = useState("");
+  const [logs, setLogs] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [isRetrying, setIsRetrying] = useState(false);
+
   useEffect(() => {
     if (!id) {
       setLoading(false);
       return;
     }
     setLoading(true);
-    fetchResult(id)
-      .then((res) => setResult(res.result))
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
+    setError("");
+    setResult(null);
+    setLogs([]);
+    setActiveId(null);
+    setStatus(null);
+
+    fetchAnalysis(id)
+      .then((res) => {
+        setStatus(res.status);
+        setRepoUrl(res.repoUrl);
+
+        if (res.status === "done") {
+          return fetchResult(id).then((r) => {
+            setResult(r.result);
+          });
+        } else if (res.status === "queued" || res.status === "running") {
+          setActiveId(id);
+        } else if (res.status === "failed") {
+          fetchLogs(id)
+            .then((logRes) => setLogs(logRes.logs))
+            .catch((e) => console.error("Failed to load logs:", e));
+        }
+      })
+      .catch((err) => {
+        setError(err.message || "Failed to load analysis info");
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }, [id]);
+
+  // SSE stream active analysis progress on Results page
+  useEffect(() => {
+    if (!activeId || status === "done") return;
+
+    const token = localStorage.getItem("token");
+    const apiBaseUrl = import.meta.env.VITE_API_URL || "/api";
+    const sseUrl = `${apiBaseUrl}/analyze/${activeId}/stream?token=${token}`;
+    const eventSource = new EventSource(sseUrl);
+
+    eventSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.type === "init") {
+          setLogs(data.logs);
+        } else if (data.type === "log") {
+          setLogs((prev) => {
+            if (prev.some((l) => l._id === data.log._id)) return prev;
+            return [...prev, data.log];
+          });
+        } else if (data.type === "status") {
+          setStatus(data.status);
+          if (data.status === "done") {
+            eventSource.close();
+            setActiveId(null);
+            setLoading(true);
+            fetchResult(activeId)
+              .then((res) => {
+                setResult(res.result);
+              })
+              .catch((err) => setError(err.message))
+              .finally(() => setLoading(false));
+          }
+        } else if (data.type === "complete") {
+          eventSource.close();
+        }
+      } catch (err) {
+        console.error("SSE parse error on Results page:", err);
+      }
+    };
+
+    eventSource.onerror = (err) => {
+      console.error("SSE error on Results page:", err);
+      eventSource.close();
+    };
+
+    return () => {
+      eventSource.close();
+    };
+  }, [activeId, status]);
+
+  const handleRetry = async () => {
+    if (!repoUrl || isRetrying) return;
+    setIsRetrying(true);
+    setError("");
+    try {
+      const geminiApiKey = localStorage.getItem("gemini_api_key") || "";
+      const res = await createAnalysis({ repoUrl, geminiApiKey });
+      window.location.href = `/results/${res.analysisId}`;
+    } catch (err) {
+      setError("Failed to restart analysis: " + err.message);
+      setIsRetrying(false);
+    }
+  };
 
   if (!id) {
     return <NoResultSelected />;
@@ -103,6 +205,67 @@ export default function Results() {
         <div className="empty-icon" style={{ margin: "0 auto 16px" }}><AlertTriangle size={20} /></div>
         <div className="empty-title" style={{ fontSize: 15, marginBottom: 6 }}>Failed to load result</div>
         <div className="empty-text">{error}</div>
+      </div>
+    );
+  }
+
+  const isRunning = status === "running" || status === "queued";
+  const isFailed = status === "failed";
+
+  if (status && status !== "done") {
+    return (
+      <div className="animate-fade-in" style={{ maxWidth: 760, margin: "20px auto" }}>
+        <div className="card" style={{ padding: 24 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--border)", paddingBottom: 16, marginBottom: 20 }}>
+            <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+              {isRunning ? (
+                <Loader2 size={16} style={{ animation: "spin 1s linear infinite" }} />
+              ) : (
+                <AlertTriangle size={16} style={{ color: "var(--status-failed-text)" }} />
+              )}
+              {isRunning ? "Analysis in Progress..." : "Analysis Failed"}
+            </h2>
+            <StatusBadge status={status} />
+          </div>
+
+          <div style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 20, wordBreak: "break-all" }}>
+            <strong>Repository:</strong> {repoUrl}
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {logs.length > 0 ? (
+              logs.map((log, i) => (
+                <div key={log._id || i} className="log-item">
+                  <div className="log-dot" style={{ background: log.stepName === "done" ? "var(--status-done-text)" : log.stepName === "failed" ? "var(--status-failed-text)" : "var(--status-running-text)" }}>
+                    <CheckCircle2 size={13} style={{ color: "#000" }} />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-primary)" }}>{log.stepName}</div>
+                    <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>{log.message}</div>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <EmptyBlock icon={Clock3} title="Waiting for events" text="Logs will appear here once the analysis job updates." />
+            )}
+          </div>
+
+          {isFailed && (
+            <div style={{ marginTop: 24, display: "flex", flexDirection: "column", gap: 12, borderTop: "1px solid var(--border)", paddingTop: 20 }}>
+              <div style={{ fontSize: 13, color: "var(--status-failed-text)", background: "var(--status-failed-bg)", border: "1px solid var(--status-failed-border)", padding: "10px 14px", borderRadius: 8 }}>
+                The intake analysis job encountered an error. You can check the server logs or attempt a re-run.
+              </div>
+              <button
+                className="btn-primary"
+                onClick={handleRetry}
+                disabled={isRetrying}
+                style={{ alignSelf: "flex-start", padding: "8px 20px" }}
+              >
+                {isRetrying ? "Restarting..." : "Retry Analysis"}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -269,6 +432,7 @@ function DependencyGraph({
     const nodeSubset = fileNames.slice(0, 35);
     const nodeSet = new Set(nodeSubset);
 
+    if (selectedNode && !nodeSet.has(selectedNode)) nodeSet.add(selectedNode);
     if (pathStart && !nodeSet.has(pathStart)) nodeSet.add(pathStart);
     if (pathEnd && !nodeSet.has(pathEnd)) nodeSet.add(pathEnd);
 

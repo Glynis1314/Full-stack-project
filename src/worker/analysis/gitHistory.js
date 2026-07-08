@@ -92,6 +92,8 @@ function computeFragileFiles(commits) {
     .filter((file) => file.bugfixCommits > 0 || file.commits >= 3)
     .sort((left, right) => right.fragilityScore - left.fragilityScore || left.path.localeCompare(right.path))
     .slice(0, 10);
+}
+
 function computeOwnershipAndBusFactor(commits) {
   const fileAuthors = new Map();
 
