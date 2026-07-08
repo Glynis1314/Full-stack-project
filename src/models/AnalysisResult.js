@@ -55,9 +55,25 @@ const analysisResultSchema = new mongoose.Schema({
     type: String,
     default: ""
   },
+  securityIssues: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: []
+  },
+  devopsConfigs: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {}
+  },
   dependencyGraph: {
     type: mongoose.Schema.Types.Mixed,
     default: {}
+  },
+  onboardingChecklist: {
+    type: [{
+      text: { type: String, required: true },
+      completed: { type: Boolean, default: false },
+      isDefault: { type: Boolean, default: false }
+    }],
+    default: []
   }
 });
 

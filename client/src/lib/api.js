@@ -1,26 +1,64 @@
 const API_BASE_URL = import.meta.env.VITE_API_URL || "/api";
 
 async function request(path, options = {}) {
+  const token = localStorage.getItem("token");
+  const headers = {
+    "Content-Type": "application/json",
+    ...options.headers
+  };
+
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers
-    },
-    ...options
+    ...options,
+    headers
   });
 
   const payload = await response.json().catch(() => ({}));
 
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("/auth/")) {
+      localStorage.removeItem("token");
+      // Optionally trigger reload or redirect
+    }
     throw new Error(payload.error || "Request failed");
   }
 
   return payload;
 }
 
+export function login(username, password) {
+  return request("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password })
+  }).then(res => {
+    if (res.token) localStorage.setItem("token", res.token);
+    return res;
+  });
+}
+
+export function register(username, email, password) {
+  return request("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ username, email, password })
+  }).then(res => {
+    if (res.token) localStorage.setItem("token", res.token);
+    return res;
+  });
+}
+
+export function fetchMe() {
+  return request("/auth/me");
+}
+
 export function ensureDemoUser() {
   return request("/users/demo", {
     method: "POST"
+  }).then(res => {
+    if (res.token) localStorage.setItem("token", res.token);
+    return res;
   });
 }
 
@@ -49,4 +87,48 @@ export function fetchLogs(id) {
 
 export function fetchResult(id) {
   return request(`/analyze/${id}/result`);
+}
+
+export function chatWithCodebase(id, messages, geminiApiKey) {
+  return request(`/analyze/${id}/chat`, {
+    method: "POST",
+    body: JSON.stringify({ messages, geminiApiKey })
+  });
+}
+
+export function compareAnalyses(id1, id2) {
+  return request(`/compare?id1=${id1}&id2=${id2}`);
+}
+
+export function fetchFile(id, filePath) {
+  return request(`/analyze/${id}/file?path=${encodeURIComponent(filePath)}`);
+}
+
+export function refactorFile(id, filePath, code, prompt, geminiApiKey) {
+  return request(`/analyze/${id}/refactor`, {
+    method: "POST",
+    body: JSON.stringify({ filePath, code, prompt, geminiApiKey })
+  });
+}
+
+export function fetchQueueStats() {
+  return request("/system/queue");
+}
+
+export function fetchChatHistory(id) {
+  return request(`/analyze/${id}/chat`);
+}
+
+export function createPullRequest(id, filePath, code, branchName, commitMessage, prTitle) {
+  return request(`/analyze/${id}/commit-pr`, {
+    method: "POST",
+    body: JSON.stringify({ filePath, code, branchName, commitMessage, prTitle })
+  });
+}
+
+export function updateChecklist(id, checklist) {
+  return request(`/analyze/${id}/checklist`, {
+    method: "PUT",
+    body: JSON.stringify({ checklist })
+  });
 }

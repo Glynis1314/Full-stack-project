@@ -92,15 +92,85 @@ function computeFragileFiles(commits) {
     .filter((file) => file.bugfixCommits > 0 || file.commits >= 3)
     .sort((left, right) => right.fragilityScore - left.fragilityScore || left.path.localeCompare(right.path))
     .slice(0, 10);
+function computeOwnershipAndBusFactor(commits) {
+  const fileAuthors = new Map();
+
+  for (const commit of commits) {
+    for (const file of commit.files) {
+      if (!fileAuthors.has(file.path)) {
+        fileAuthors.set(file.path, new Map());
+      }
+      const authorMap = fileAuthors.get(file.path);
+      authorMap.set(commit.author, (authorMap.get(commit.author) || 0) + 1);
+    }
+  }
+
+  const ownershipStats = {};
+  const busFactorFiles = [];
+
+  for (const [filePath, authorMap] of fileAuthors.entries()) {
+    let totalCommitsForFile = 0;
+    const authorsList = [];
+
+    for (const [author, count] of authorMap.entries()) {
+      totalCommitsForFile += count;
+      authorsList.push({ author, commits: count });
+    }
+
+    authorsList.sort((a, b) => b.commits - a.commits);
+
+    const withShare = authorsList.map((a) => ({
+      author: a.author,
+      commits: a.commits,
+      share: Math.round((a.commits / totalCommitsForFile) * 100)
+    }));
+
+    ownershipStats[filePath] = {
+      totalCommits: totalCommitsForFile,
+      contributors: withShare
+    };
+
+    if (authorsList.length === 1 && totalCommitsForFile >= 3) {
+      busFactorFiles.push({
+        path: filePath,
+        commits: totalCommitsForFile,
+        author: authorsList[0].author
+      });
+    }
+  }
+
+  busFactorFiles.sort((a, b) => b.commits - a.commits);
+
+  return {
+    ownershipStats,
+    busFactorFiles: busFactorFiles.slice(0, 15)
+  };
 }
 
 async function analyzeGitHistory(localRepoPath) {
   const output = await getGitLog(localRepoPath);
   const commits = parseGitLog(output);
 
+  // Take the most recent 100 commits, chronologically reversed (oldest first for play timeline)
+  const commitsTimeline = commits
+    .slice(0, 100)
+    .reverse()
+    .map((c) => ({
+      hash: c.hash,
+      author: c.author,
+      date: c.date ? c.date.toISOString() : null,
+      isBugfix: BUGFIX_PATTERN.test(c.subject),
+      files: c.files.map((f) => f.path)
+    }));
+
+  const { ownershipStats, busFactorFiles } = computeOwnershipAndBusFactor(commits);
+
   return {
     commitsAnalyzed: commits.length,
-    fragileFiles: computeFragileFiles(commits)
+    fragileFiles: computeFragileFiles(commits),
+    commitsTimeline,
+    ownershipStats,
+    busFactorFiles
   };
 }
 

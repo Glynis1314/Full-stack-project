@@ -9,17 +9,35 @@ const { buildFileTree } = require("./analysis/fileTree");
 const { buildImportGraph } = require("./analysis/importGraph");
 const { analyzeGitHistory } = require("./analysis/gitHistory");
 const { generateOnboardingReport } = require("./analysis/reportGenerator");
+const { runSecurityScanner } = require("./analysis/securityScanner");
+
+const redisPublisher = createRedisConnection();
 
 async function writeLog(analysisId, stepName, message) {
-  await AnalysisLog.create({
+  const log = await AnalysisLog.create({
     analysisId,
     stepName,
     message
   });
+
+  try {
+    await redisPublisher.publish(
+      `analysis-logs:${analysisId}`,
+      JSON.stringify({
+        _id: log._id,
+        analysisId,
+        stepName,
+        message,
+        timestamp: log.timestamp
+      })
+    );
+  } catch (err) {
+    console.error("Failed to publish log update to Redis:", err);
+  }
 }
 
 async function processAnalysisJob(job) {
-  const { analysisId } = job.data;
+  const { analysisId, geminiApiKey } = job.data;
   let localRepoPath;
 
   console.log("Received analysis job:", job.data);
@@ -78,8 +96,16 @@ async function processAnalysisJob(job) {
       `Analyzed ${historyResult.commitsAnalyzed} commits and found ${historyResult.fragileFiles.length} fragile files`
     );
 
-    await writeLog(analysisId, "report", "Generating onboarding report...");
-    const report = generateOnboardingReport({
+    await writeLog(analysisId, "security", "Running credentials and code security audit...");
+    const securityIssues = await runSecurityScanner(localRepoPath, fileTreeResult.files);
+    await writeLog(
+      analysisId,
+      "security",
+      `Security audit complete: found ${securityIssues.length} vulnerabilities/issues`
+    );
+
+    await writeLog(analysisId, "report", "Generating onboarding report (analyzing with AI if key available)...");
+    const report = await generateOnboardingReport({
       repoUrl: analysis.repoUrl,
       fileTree: fileTreeResult.files,
       language: fileTreeResult.primaryLanguage,
@@ -87,7 +113,8 @@ async function processAnalysisJob(job) {
       entryPoints: importGraphResult.entryPoints,
       hubFiles: importGraphResult.hubFiles,
       fragileFiles: historyResult.fragileFiles,
-      commitsAnalyzed: historyResult.commitsAnalyzed
+      commitsAnalyzed: historyResult.commitsAnalyzed,
+      geminiApiKey: geminiApiKey || process.env.GEMINI_API_KEY || null
     });
 
     await AnalysisResult.findOneAndUpdate(
@@ -104,6 +131,9 @@ async function processAnalysisJob(job) {
           authors: file.authors
         })),
         onboardingDoc: report.markdown,
+        securityIssues,
+        devopsConfigs: report.devopsConfigs,
+        onboardingChecklist: report.onboardingChecklist,
         dependencyGraph: {
           type: "adjacency-list",
           files: fileTreeResult.files,
@@ -113,7 +143,10 @@ async function processAnalysisJob(job) {
           commitsAnalyzed: historyResult.commitsAnalyzed,
           fragileFiles: historyResult.fragileFiles,
           readingOrder: report.readingOrder,
-          suggestedFirstIssue: report.suggestedFirstIssue
+          suggestedFirstIssue: report.suggestedFirstIssue,
+          commitsTimeline: historyResult.commitsTimeline,
+          ownershipStats: historyResult.ownershipStats,
+          busFactorFiles: historyResult.busFactorFiles
         }
       },
       {
