@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { Lock, User, AlertCircle, Play } from "lucide-react";
-import { login, ensureDemoUser, fetchMe } from "../lib/api";
+import { login, ensureDemoUser, fetchMe, exchangeGithubCode } from "../lib/api";
 
 const GithubIcon = (props) => (
   <svg
@@ -30,17 +30,23 @@ export default function Login({ onLoginSuccess }) {
   // Handle GitHub Redirect tokens on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const token = params.get("token");
+    const code = params.get("code");
     const err = params.get("error");
 
-    if (token) {
-      localStorage.setItem("token", token);
-      fetchMe()
-        .then(res => {
-          onLoginSuccess?.(res);
-          navigate("/");
+    if (code) {
+      exchangeGithubCode(code)
+        .then((res) => {
+          const token = res.token;
+          return fetchMe(token).then((userRes) => {
+            localStorage.setItem("token", token);
+            onLoginSuccess?.({ ...res, token });
+            navigate("/");
+          });
         })
-        .catch(() => setError("Failed to authenticate session via GitHub."));
+        .catch((e) => {
+          localStorage.removeItem("token");
+          setError("Failed to authenticate session via GitHub.");
+        });
     } else if (err) {
       setError(decodeURIComponent(err));
     }

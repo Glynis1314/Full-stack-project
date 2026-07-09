@@ -7,7 +7,7 @@ async function request(path, options = {}) {
     ...options.headers
   };
 
-  if (token) {
+  if (token && !headers["Authorization"]) {
     headers["Authorization"] = `Bearer ${token}`;
   }
 
@@ -21,7 +21,7 @@ async function request(path, options = {}) {
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith("/auth/")) {
       localStorage.removeItem("token");
-      // Optionally trigger reload or redirect
+      window.location.href = "/login";
     }
     throw new Error(payload.error || "Request failed");
   }
@@ -49,8 +49,25 @@ export function register(username, email, password) {
   });
 }
 
-export function fetchMe() {
-  return request("/auth/me");
+export function fetchMe(customToken) {
+  const options = {};
+  if (customToken) {
+    options.headers = { "Authorization": `Bearer ${customToken}` };
+  }
+  return request("/auth/me", options);
+}
+
+export function getStreamToken() {
+  return request("/auth/stream-token", {
+    method: "POST"
+  });
+}
+
+export function exchangeGithubCode(code) {
+  return request("/auth/github/exchange", {
+    method: "POST",
+    body: JSON.stringify({ code })
+  });
 }
 
 export function ensureDemoUser() {

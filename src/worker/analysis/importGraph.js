@@ -52,7 +52,12 @@ function resolveRelativeImport(rootDir, sourcePath, moduleSpecifier) {
   const candidatePath = path.resolve(sourceDir, moduleSpecifier);
   const resolvedPath = resolveWithExtensions(candidatePath);
 
-  if (!resolvedPath || !resolvedPath.startsWith(rootDir)) {
+  if (!resolvedPath) {
+    return null;
+  }
+
+  const relative = path.relative(rootDir, resolvedPath);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
     return null;
   }
 

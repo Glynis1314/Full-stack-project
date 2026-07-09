@@ -15,18 +15,19 @@ import {
   GitCompare
 } from "lucide-react";
 
-const navItems = [
-  { to: "/", label: "New Analysis", icon: Plus, end: true },
-  { to: "/compare", label: "Compare Repos", icon: GitCompare },
-  { to: "/history", label: "History", icon: History },
-  { to: "/results", label: "Last Result", icon: GitBranch },
-];
-
 export default function Layout({ children, apiStatus, user, onLogout }) {
   const [collapsed, setCollapsed] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const location = useLocation();
+
+  const lastAnalysisId = localStorage.getItem("lastAnalysisId");
+  const navItems = [
+    { to: "/", label: "New Analysis", icon: Plus, end: true },
+    { to: "/compare", label: "Compare Repos", icon: GitCompare },
+    { to: "/history", label: "History", icon: History },
+    { to: lastAnalysisId ? `/results/${lastAnalysisId}` : "/history", label: "Last Result", icon: GitBranch },
+  ];
 
   useEffect(() => {
     const savedKey = localStorage.getItem("gemini_api_key") || "";

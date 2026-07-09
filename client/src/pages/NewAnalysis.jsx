@@ -14,7 +14,8 @@ import StatusBadge from "../components/StatusBadge";
 import EmptyBlock from "../components/EmptyBlock";
 import {
   createAnalysis,
-  fetchAnalysis
+  fetchAnalysis,
+  getStreamToken
 } from "../lib/api";
 
 function isValidGithubRepoUrl(url) {
@@ -71,52 +72,67 @@ export default function NewAnalysis({ apiStatus, onCreated }) {
   useEffect(() => {
     if (!activeId) return;
 
-    const token = localStorage.getItem("token");
-    const apiBaseUrl = import.meta.env.VITE_API_URL || "/api";
-    // Construct absolute or relative URL
-    const sseUrl = `${apiBaseUrl}/analyze/${activeId}/stream?token=${token}`;
-    
-    const eventSource = new EventSource(sseUrl);
+    let eventSource;
+    let isCancelled = false;
 
-    eventSource.onmessage = (event) => {
+    const initSSE = async () => {
       try {
-        const data = JSON.parse(event.data);
+        const { streamToken } = await getStreamToken();
+        if (isCancelled) return;
 
-        if (data.type === "init") {
-          setLogs(data.logs);
-        } else if (data.type === "log") {
-          setLogs((prev) => {
-            if (prev.some((l) => l._id === data.log._id)) return prev;
-            return [...prev, data.log];
-          });
-        } else if (data.type === "status") {
-          setAnalysis((prev) => ({
-            ...(prev || {}),
-            status: data.status,
-            repoUrl: prev?.repoUrl || repoUrl
-          }));
+        const apiBaseUrl = import.meta.env.VITE_API_URL || "/api";
+        // Construct absolute or relative URL
+        const sseUrl = `${apiBaseUrl}/analyze/${activeId}/stream?token=${streamToken}`;
+        eventSource = new EventSource(sseUrl);
 
-          if (data.status === "done") {
-            setTimeout(() => {
+        eventSource.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+
+            if (data.type === "init") {
+              setLogs(data.logs);
+            } else if (data.type === "log") {
+              setLogs((prev) => {
+                if (prev.some((l) => l._id === data.log._id)) return prev;
+                return [...prev, data.log];
+              });
+            } else if (data.type === "status") {
+              setAnalysis((prev) => ({
+                ...(prev || {}),
+                status: data.status,
+                repoUrl: prev?.repoUrl || repoUrl
+              }));
+
+              if (data.status === "done") {
+                setTimeout(() => {
+                  eventSource.close();
+                  navigate(`/results/${activeId}`);
+                }, 1500);
+              }
+            } else if (data.type === "complete") {
               eventSource.close();
-              navigate(`/results/${activeId}`);
-            }, 1500);
+            }
+          } catch (err) {
+            console.error("SSE parse error:", err);
           }
-        } else if (data.type === "complete") {
+        };
+
+        eventSource.onerror = (err) => {
+          console.error("SSE connection error:", err);
           eventSource.close();
-        }
+        };
       } catch (err) {
-        console.error("SSE parse error:", err);
+        console.error("Failed to fetch stream token for SSE:", err);
       }
     };
 
-    eventSource.onerror = (err) => {
-      console.error("SSE connection error:", err);
-      eventSource.close();
-    };
+    initSSE();
 
     return () => {
-      eventSource.close();
+      isCancelled = true;
+      if (eventSource) {
+        eventSource.close();
+      }
     };
   }, [activeId, navigate, repoUrl]);
 

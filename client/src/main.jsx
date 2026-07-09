@@ -16,7 +16,7 @@ function App() {
   const [apiStatus, setApiStatus] = useState("checking");
   const [user, setUser] = useState(null);
   const [userLoading, setUserLoading] = useState(true);
-  const [lastAnalysisId, setLastAnalysisId] = useState(null);
+  const [lastAnalysisId, setLastAnalysisId] = useState(() => localStorage.getItem("lastAnalysisId"));
 
   useEffect(() => {
     fetchHealth()
@@ -44,7 +44,9 @@ function App() {
 
   const handleLogout = () => {
     localStorage.removeItem("token");
+    localStorage.removeItem("lastAnalysisId");
     setUser(null);
+    setLastAnalysisId(null);
   };
 
   if (userLoading) {
@@ -65,7 +67,10 @@ function App() {
               element={
                 <NewAnalysis
                   apiStatus={apiStatus}
-                  onCreated={(id) => setLastAnalysisId(id)}
+                  onCreated={(id) => {
+                    setLastAnalysisId(id);
+                    localStorage.setItem("lastAnalysisId", id);
+                  }}
                 />
               }
             />

@@ -40,7 +40,7 @@ async function processAnalysisJob(job) {
   const { analysisId, geminiApiKey } = job.data;
   let localRepoPath;
 
-  console.log("Received analysis job:", job.data);
+  console.log("Received analysis job for analysisId:", analysisId);
 
   try {
     const analysis = await Analysis.findById(analysisId);

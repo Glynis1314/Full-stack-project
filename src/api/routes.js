@@ -1,5 +1,7 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
 const Analysis = require("../models/Analysis");
 const AnalysisLog = require("../models/AnalysisLog");
 const AnalysisResult = require("../models/AnalysisResult");
@@ -7,6 +9,9 @@ const User = require("../models/User");
 const { analysisQueue } = require("../queue/analysisQueue");
 const { generateToken, requireAuth } = require("./auth");
 const { createRedisConnection } = require("../config/redis");
+
+const redisClient = createRedisConnection();
+const JWT_SECRET = process.env.JWT_SECRET || "fallback_secret_key";
 
 const router = express.Router();
 
@@ -115,6 +120,52 @@ router.get("/auth/me", requireAuth, (req, res) => {
   });
 });
 
+// Mint a short-lived stream token (60s expiry)
+router.post("/auth/stream-token", requireAuth, async (req, res, next) => {
+  try {
+    const streamToken = jwt.sign(
+      { userId: req.user._id.toString(), type: "stream" },
+      JWT_SECRET,
+      { expiresIn: "60s" }
+    );
+    return res.json({ streamToken });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Exchange one-time OAuth code for full session token
+router.post("/auth/github/exchange", async (req, res, next) => {
+  const { code } = req.body;
+  if (!code) {
+    return res.status(400).json({ error: "Exchange code is required" });
+  }
+
+  try {
+    const redisKey = `oauth-code:${code}`;
+    const userId = await redisClient.get(redisKey);
+    if (!userId) {
+      return res.status(400).json({ error: "Invalid or expired exchange code" });
+    }
+
+    await redisClient.del(redisKey);
+
+    const user = await User.findById(userId).lean();
+    if (!user) {
+      return res.status(404).json({ error: "User not found" });
+    }
+
+    const token = generateToken(user);
+    return res.json({
+      token,
+      userId: user._id,
+      username: user.username
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 // Analyze code routing
 router.post("/analyze", requireAuth, async (req, res, next) => {
   try {
@@ -192,13 +243,36 @@ router.get("/analyze/:id", requireAuth, async (req, res, next) => {
 });
 
 // SSE Log Stream Route
-router.get("/analyze/:id/stream", requireAuth, async (req, res, next) => {
+router.get("/analyze/:id/stream", async (req, res, next) => {
   const analysisId = req.params.id;
+  const { token } = req.query;
+
+  if (!token) {
+    return res.status(401).json({ error: "Authentication required" });
+  }
 
   try {
+    let decoded;
+    try {
+      decoded = jwt.verify(token, JWT_SECRET);
+      if (decoded.type !== "stream") {
+        throw new Error("Invalid token type");
+      }
+    } catch (err) {
+      return res.status(401).json({ error: "Invalid or expired stream token" });
+    }
+
+    const redisKey = `used-stream-token:${token}`;
+    const wasUsed = await redisClient.get(redisKey);
+    if (wasUsed) {
+      return res.status(401).json({ error: "Stream token already used" });
+    }
+    await redisClient.set(redisKey, "1", "EX", 60);
+
+    const userId = decoded.userId;
     const analysis = await Analysis.findOne({
       _id: analysisId,
-      userId: req.user._id
+      userId
     });
 
     if (!analysis) {
@@ -421,9 +495,12 @@ router.get("/auth/github/callback", async (req, res, next) => {
       await user.save();
     }
 
-    const token = generateToken(user);
+    const oauthTempCode = crypto.randomBytes(24).toString("hex");
+    const redisKey = `oauth-code:${oauthTempCode}`;
+    await redisClient.set(redisKey, user._id.toString(), "EX", 60);
+
     const frontendUrl = process.env.NODE_ENV === "production" ? "" : "http://localhost:5173";
-    return res.redirect(`${frontendUrl}/login?token=${token}`);
+    return res.redirect(`${frontendUrl}/login?code=${oauthTempCode}`);
   } catch (err) {
     console.error("OAuth error:", err);
     const frontendUrl = process.env.NODE_ENV === "production" ? "" : "http://localhost:5173";

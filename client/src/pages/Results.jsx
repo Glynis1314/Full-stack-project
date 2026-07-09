@@ -62,7 +62,8 @@ import {
   updateChecklist,
   fetchAnalysis,
   fetchLogs,
-  createAnalysis
+  createAnalysis,
+  getStreamToken
 } from "../lib/api";
 
 const CHART_COLORS = ["#38bdf8", "#34d399", "#fbbf24", "#c084fc", "#f87171", "#a1a1aa"];
@@ -122,49 +123,65 @@ export default function Results() {
   useEffect(() => {
     if (!activeId || status === "done") return;
 
-    const token = localStorage.getItem("token");
-    const apiBaseUrl = import.meta.env.VITE_API_URL || "/api";
-    const sseUrl = `${apiBaseUrl}/analyze/${activeId}/stream?token=${token}`;
-    const eventSource = new EventSource(sseUrl);
+    let eventSource;
+    let isCancelled = false;
 
-    eventSource.onmessage = (event) => {
+    const initSSE = async () => {
       try {
-        const data = JSON.parse(event.data);
-        if (data.type === "init") {
-          setLogs(data.logs);
-        } else if (data.type === "log") {
-          setLogs((prev) => {
-            if (prev.some((l) => l._id === data.log._id)) return prev;
-            return [...prev, data.log];
-          });
-        } else if (data.type === "status") {
-          setStatus(data.status);
-          if (data.status === "done") {
-            eventSource.close();
-            setActiveId(null);
-            setLoading(true);
-            fetchResult(activeId)
-              .then((res) => {
-                setResult(res.result);
-              })
-              .catch((err) => setError(err.message))
-              .finally(() => setLoading(false));
+        const { streamToken } = await getStreamToken();
+        if (isCancelled) return;
+
+        const apiBaseUrl = import.meta.env.VITE_API_URL || "/api";
+        const sseUrl = `${apiBaseUrl}/analyze/${activeId}/stream?token=${streamToken}`;
+        eventSource = new EventSource(sseUrl);
+
+        eventSource.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === "init") {
+              setLogs(data.logs);
+            } else if (data.type === "log") {
+              setLogs((prev) => {
+                if (prev.some((l) => l._id === data.log._id)) return prev;
+                return [...prev, data.log];
+              });
+            } else if (data.type === "status") {
+              setStatus(data.status);
+              if (data.status === "done") {
+                eventSource.close();
+                setActiveId(null);
+                setLoading(true);
+                fetchResult(activeId)
+                  .then((res) => {
+                    setResult(res.result);
+                  })
+                  .catch((err) => setError(err.message))
+                  .finally(() => setLoading(false));
+              }
+            } else if (data.type === "complete") {
+              eventSource.close();
+            }
+          } catch (err) {
+            console.error("SSE parse error on Results page:", err);
           }
-        } else if (data.type === "complete") {
+        };
+
+        eventSource.onerror = (err) => {
+          console.error("SSE error on Results page:", err);
           eventSource.close();
-        }
+        };
       } catch (err) {
-        console.error("SSE parse error on Results page:", err);
+        console.error("Failed to fetch stream token for SSE:", err);
       }
     };
 
-    eventSource.onerror = (err) => {
-      console.error("SSE error on Results page:", err);
-      eventSource.close();
-    };
+    initSSE();
 
     return () => {
-      eventSource.close();
+      isCancelled = true;
+      if (eventSource) {
+        eventSource.close();
+      }
     };
   }, [activeId, status]);
 
